@@ -27,23 +27,47 @@ A, DELTA, T = 0.6, 1.0, 0.2
 X0, XF = np.array([1.0, -0.1]), np.array([0.0, 0.0])
 
 
-def cubic(v):  return v * (v + A) * (1 - v)
-def dcubic(v): return -3 * v**2 + 2 * (1 - A) * v + A
+def cubic(v):
+    """Non-linearite cubique de FHN : f(v) = v (v + a)(1 - v)."""
+    return v * (v + A) * (1 - v)
+
+
+def dcubic(v):
+    """Derivee f'(v) = -3 v^2 + 2 (1 - a) v + a.
+    Sert dans l'equation adjointe de alpha (methode indirecte)."""
+    return -3 * v**2 + 2 * (1 - A) * v + A
 
 
 def fhn(t, x, I):
+    """Second membre du systeme FHN controle, au format attendu par solve_ivp.
+
+    t : temps ; x = (v, w) : etat ; I : fonction du temps (la commande).
+    Renvoie [v', w'] avec delta v' = f(v) - w + I(t) et w' = v - 0.5 w.
+    """
     v, w = x
     return [(cubic(v) - w + I(t)) / DELTA, v - 0.5 * w]
 
 
 def simuler(I, n=2001):
-    """Applique une commande I(t) au neurone et renvoie la trajectoire."""
+    """Applique une commande I(t) au neurone et renvoie la trajectoire.
+
+    Integration precise (rtol=1e-10) depuis X0 sur [0, T], evaluee sur n
+    points. Sert a VERIFIER a posteriori chaque commande trouvee.
+    Renvoie (t, y) avec y[0] = v(t) et y[1] = w(t).
+    """
     t = np.linspace(0, T, n)
     s = solve_ivp(fhn, (0, T), X0, args=(I,), t_eval=t, rtol=1e-10, atol=1e-12)
     return s.t, s.y
 
 
 def bilan(nom, I, temps):
+    """Evalue une commande I(t) et affiche une ligne de resultats.
+
+    - J : cout 1/2 int_0^T I^2 dt, calcule par la methode des trapezes ;
+    - E : erreur a l'arrivee ||x(T) - x_f|| (la cible est-elle atteinte ?) ;
+    - temps : temps de calcul de la methode (fourni par l'appelant).
+    Renvoie (J, E).
+    """
     tt = np.linspace(0, T, 20001)
     y2 = I(tt)**2
     J = 0.5 * np.sum((y2[1:] + y2[:-1]) * np.diff(tt)) / 2
@@ -58,6 +82,14 @@ def bilan(nom, I, temps):
 # ---------------------------------------------------------------
 # z = (v, w, alpha, beta) ;  I* = -alpha / delta
 def hamilton(t, z):
+    """Systeme d'optimalite de Pontryagin (etat + adjoint), pour solve_bvp.
+
+    Hamiltonien : H = 1/2 I^2 + alpha (f(v) - w + I)/delta + beta (v - 0.5 w).
+    dH/dI = 0  =>  I* = -alpha / delta  (commande optimale).
+    On injecte I* dans les equations d'etat (x' = dH/dlambda) et dans les
+    equations adjointes (lambda' = -dH/dx).
+    z est un tableau (4, m) : solve_bvp evalue tous les noeuds d'un coup.
+    """
     v, w, a, b = z
     I = -a / DELTA
     return np.vstack([
@@ -69,6 +101,10 @@ def hamilton(t, z):
 
 
 def bords(za, zb):
+    """Conditions aux limites pour solve_bvp (residus qui doivent valoir 0).
+
+    za = z(0), zb = z(T). On impose (v, w)(0) = X0 et (v, w)(T) = XF.
+    """
     # 4 conditions, toutes sur l'etat ; alpha et beta libres aux deux bouts
     return np.array([za[0] - X0[0], za[1] - X0[1], zb[0] - XF[0], zb[1] - XF[1]])
 
@@ -95,16 +131,31 @@ h = T / N
 
 
 def I_lin(c):
+    """Construit la commande affine par morceaux qui vaut c[k] au noeud tg[k].
+    Renvoie une fonction t -> I(t) (interpolation lineaire)."""
     return lambda t: np.interp(t, tg, c)
 
 
-def cout(c):                             # 1/2 int I^2, exact pour I affine par morceaux
+def cout(c):
+    """Cout J = 1/2 int_0^T I^2 dt, calcule EXACTEMENT pour I affine par morceaux.
+
+    Sur un intervalle de longueur h ou I va lineairement de c0 a c1 :
+    int I^2 = h/3 (c0^2 + c0 c1 + c1^2). On somme sur les N intervalles.
+    C'est la fonction objectif minimisee par SLSQP(Sequential Least Squares Programming).
+    """
     return 0.5 * h / 3 * np.sum(c[:-1]**2 + c[:-1] * c[1:] + c[1:]**2)
 
 
 def rk4_final(c, m=10):
     """Integre la dynamique par RK4 a pas fixe (m sous-pas par intervalle),
-    avec I affine par morceaux. Rapide : utilise pour la contrainte."""
+    avec I affine par morceaux. Rapide : utilise pour la contrainte.
+
+    Dans chaque sous-pas, I est evalue au debut (Ia), au milieu (Im, pour
+    k2 et k3) et a la fin (Ib), comme le demande le schema RK4.
+    Pas fixe => resultat deterministe, donc gradients par differences
+    finies plus propres qu'avec solve_ivp (pas adaptatif).
+    Renvoie seulement l'etat final x(T) = (v(T), w(T)).
+    """
     x = X0.copy()
     dt = h / m
     f = lambda x, I: np.array([(cubic(x[0]) - x[1] + I) / DELTA, x[0] - 0.5 * x[1]])
@@ -121,6 +172,8 @@ def rk4_final(c, m=10):
 
 
 def contrainte(c):
+    """Contrainte d'egalite pour SLSQP : x(T) - x_f = 0 (vecteur de taille 2).
+    Impose que la commande c amene bien le neurone dans l'etat cible."""
     return rk4_final(c) - XF
 
 
