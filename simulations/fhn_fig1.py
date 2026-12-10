@@ -10,6 +10,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 from scipy.integrate import solve_ivp
 from pathlib import Path
+from scipy.integrate import quad
 
 FIG_DIR = Path(__file__).resolve().parent.parent / "figures"
 FIG_DIR.mkdir(exist_ok=True)
@@ -88,3 +89,11 @@ ax2.set_title("Plan de phase : cycle limite autour de l'equilibre instable")
 fig2.tight_layout()
 fig2.savefig(FIG_DIR / "fig1_bis_plan_de_phase.png", dpi=150)
 print(f"Equilibre : v = {v_eq:.3f}, w = {2*v_eq:.3f}")
+
+
+#---------------------------------------------------------------
+# 7. Energie depensee par le courant I(t)  
+#---------------------------------------------------------------
+
+I = lambda t: -109.816*t**3 + 80.3195*t**2 - 3.4157*t - 5.5591
+print(f"Energie depensee : {0.5 * quad(lambda t: I(t)**2, 0, 0.2)[0]:.4f}")  
