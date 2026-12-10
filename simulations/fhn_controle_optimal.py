@@ -45,7 +45,8 @@ def simuler(I, n=2001):
 
 def bilan(nom, I, temps):
     tt = np.linspace(0, T, 20001)
-    J = 0.5 * np.trapezoid(I(tt)**2, tt)
+    y2 = I(tt)**2
+    J = 0.5 * np.sum((y2[1:] + y2[:-1]) * np.diff(tt)) / 2
     _, y = simuler(I)
     E = np.linalg.norm(y[:, -1] - XF)
     print(f"{nom:<28} J = {J:8.4f}   E = {E:.2e}   temps = {temps:.2f} s")
